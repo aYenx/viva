@@ -11,6 +11,7 @@ import (
 type groupCPaintSnapshot struct {
 	rectangles []gfx.Rectangle
 	texts      []gfx.Text
+	triangles  int
 	hits       []gfx.Hit
 	scope      gfx.ID
 	escape     gfx.ID
@@ -73,7 +74,10 @@ func TestGroupCPaintLightDarkVisibleAndDeterministic(t *testing.T) {
 						paintGroupCFrame(&canvas, &component, state, size, dark)
 						before := *state
 						paintGroupCFrame(&canvas, &component, state, size, dark)
-						if len(canvas.Rectangles()) == 0 && len(canvas.Texts()) == 0 {
+						// Vector shapes are tessellated into triangles rather than
+						// rectangles, so a component drawn only from paths (the
+						// spinner's stroked spokes) is visible without either.
+						if len(canvas.Rectangles()) == 0 && len(canvas.Texts()) == 0 && len(canvas.Triangles()) == 0 {
 							t.Fatal("paint produced no visible commands")
 						}
 						if canvas.Animating() {
@@ -115,6 +119,7 @@ func groupCSnapshot(canvas *gfx.Canvas) groupCPaintSnapshot {
 	return groupCPaintSnapshot{
 		rectangles: slices.Clone(canvas.Rectangles()),
 		texts:      slices.Clone(canvas.Texts()),
+		triangles:  len(canvas.Triangles()),
 		hits:       slices.Clone(canvas.Hits()),
 		scope:      canvas.TrappedFocusScope(),
 		escape:     canvas.EscapeTarget(),
@@ -125,6 +130,7 @@ func assertSameGroupCPaint(t testing.TB, expected groupCPaintSnapshot, canvas *g
 	t.Helper()
 	if !slices.Equal(expected.rectangles, canvas.Rectangles()) ||
 		!slices.Equal(expected.texts, canvas.Texts()) ||
+		expected.triangles != len(canvas.Triangles()) ||
 		!slices.Equal(expected.hits, canvas.Hits()) ||
 		expected.scope != canvas.TrappedFocusScope() || expected.escape != canvas.EscapeTarget() {
 		t.Fatal("identical state produced different paint or interaction streams")
