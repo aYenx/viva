@@ -205,11 +205,15 @@ func TestAFingerBesideASwitchTurnsItOn(t *testing.T) {
 	m := newModel()
 	driver := open(t, m)
 	b := control(t, driver, "Notifications").Bounds
-	if b.Height >= 44 && b.Width >= 44 {
+	const fingertip = 44
+	// The reach beside the control is what it falls short of a fingertip by, half of
+	// it each side: a control a few pixels short reaches a pixel or two, not ten.
+	reach := (fingertip - b.Height) / 2
+	if b.Width >= fingertip && reach < 1 {
 		t.Skip("the switch is already as big as a fingertip")
 	}
 	// Just above the switch, outside what it is drawn as but within the 44 px a fingertip needs.
-	x, y := b.X+b.Width/2, b.Y-3
+	x, y := b.X+b.Width/2, b.Y-reach/2
 	if err := driver.TouchDown(1, x, y); err != nil {
 		t.Fatal(err)
 	}
