@@ -117,6 +117,19 @@ func (s *scrollStore) get(ID gfx.ID) *ScrollState {
 	return &slot.state
 }
 
+// settling reports whether an area the declaration just made is still pulled past
+// an end and owes the frames that spring it back. The pull is released in the
+// paint (relax), so a paint that only paints the last declaration again would
+// leave the content where the finger let it go.
+func (s *scrollStore) settling() bool {
+	for _, slot := range s.slots {
+		if slot.state.pull != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // sweep drops the areas the frame that just ended did not declare.
 func (s *scrollStore) sweep() {
 	for id, slot := range s.slots {

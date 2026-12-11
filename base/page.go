@@ -948,6 +948,7 @@ func (p *Page) paintOnce(Surface *gfx.Canvas, bounds Rect, View func(C)) {
 		p.kept.focusRequest = Surface.FocusRequest() // AutoFocus's, before the paint's own
 	}
 	p.kept.glides = p.glidingLists()
+	p.kept.settles = Surface != nil && p.View.Frame != nil && p.View.Frame.Scrolls.settling()
 	f.End()
 	if p.settleContainers() {
 		p.retry = true
