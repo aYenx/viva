@@ -86,7 +86,10 @@ func roundedShape(bounds Rect, radius float32) iconClipShape {
 }
 
 // clipShape is the polygon of clip. A run of fills and triangles under one clip
-// shares it, so it is built once and kept until another clip asks.
+// shares it, so it is built once and kept until another clip asks. The polygon is
+// the canvas's own field, so the pointer holds until the next clipShape call for
+// another clip: a caller may pass it to eachTriangle, whose callback only records
+// triangles, and must not keep it across a clip of its own.
 func (canvas *Canvas) clipShape(clip Clip) *iconClipShape {
 	if !canvas.roundedShapeReady || canvas.roundedShapeClip != clip {
 		canvas.roundedShape = roundedShape(clip.Bounds, clip.Radius)

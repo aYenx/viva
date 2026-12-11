@@ -209,8 +209,11 @@ func TestAFingerBesideASwitchTurnsItOn(t *testing.T) {
 	// The reach beside the control is what it falls short of a fingertip by, half of
 	// it each side: a control a few pixels short reaches a pixel or two, not ten.
 	reach := (fingertip - b.Height) / 2
-	if b.Width >= fingertip && reach < 1 {
-		t.Skip("the switch is already as big as a fingertip")
+	// A control already a fingertip tall has no gap to aim at above it. Width does
+	// not decide that: the reach is above the control, where its width no longer
+	// matters.
+	if reach < 1 {
+		t.Skip("the switch is already as tall as a fingertip")
 	}
 	// Just above the switch, outside what it is drawn as but within the 44 px a fingertip needs.
 	x, y := b.X+b.Width/2, b.Y-reach/2

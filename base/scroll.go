@@ -117,10 +117,12 @@ func (s *scrollStore) get(ID gfx.ID) *ScrollState {
 	return &slot.state
 }
 
-// settling reports whether an area the declaration just made is still pulled past
-// an end and owes the frames that spring it back. The pull is released in the
-// paint (relax), so a paint that only paints the last declaration again would
-// leave the content where the finger let it go.
+// settling reports whether an area in the store is still pulled past an end and
+// owes the frames that spring it back. The pull is released in the paint (relax),
+// so a paint that only paints the last declaration again would leave the content
+// where the finger let it go. The store holds the areas this frame has asked for
+// plus whatever the frame that just ended left unswept, so the answer can be for
+// an area the declaration did not reach: it errs toward painting.
 func (s *scrollStore) settling() bool {
 	for _, slot := range s.slots {
 		if slot.state.pull != 0 {
