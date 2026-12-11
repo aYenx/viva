@@ -958,6 +958,12 @@ type Canvas struct {
 	focusVisible   bool
 	// motion survives Reset: transitions span many paint passes.
 	motion motionState
+	// roundedShape is the polygon of roundedShapeClip, kept because a run of
+	// fills and triangles under one rounded clip shares it and building it costs
+	// an arc per corner.
+	roundedShape      iconClipShape
+	roundedShapeClip  Clip
+	roundedShapeReady bool
 }
 
 // SetMeasurer replaces the canvas's text measurement with a width function, in logical

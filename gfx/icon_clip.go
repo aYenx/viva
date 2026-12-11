@@ -10,6 +10,10 @@ const iconClipMaxPoints = 40
 type iconClipShape struct {
 	points [iconClipMaxPoints]Point
 	count  int
+	// sign is the polygon's winding: +1 or -1 by the sign of its signed area,
+	// and 0 for a shape with no area. It is fixed when the shape is built, so
+	// clipping a triangle does not walk the outline to recover it.
+	sign float64
 }
 
 // iconClipVertex is one corner of a clipped triangle. boundary says the edge to
@@ -36,6 +40,17 @@ func (polygon *iconClipPolygon) add(point Point, boundary bool, weights [3]float
 	}
 }
 
+// finish fixes the winding of a shape once it is built.
+func (shape *iconClipShape) finish() {
+	shape.sign = 0
+	if area := shape.signedArea(); area != 0 {
+		shape.sign = 1
+		if area < 0 {
+			shape.sign = -1
+		}
+	}
+}
+
 // iconClipShapeAt places clip, given in an icon's view box, into the canvas
 // through place.
 func iconClipShapeAt(clip IconClip, units iconUnits, place iconPlacement) iconClipShape {
@@ -57,6 +72,7 @@ func iconClipShapeAt(clip IconClip, units iconUnits, place iconPlacement) iconCl
 		add(Point{X: bounds.X + bounds.Width, Y: bounds.Y})
 		add(Point{X: bounds.X + bounds.Width, Y: bounds.Y + bounds.Height})
 		add(Point{X: bounds.X, Y: bounds.Y + bounds.Height})
+		shape.finish()
 		return shape
 	}
 
@@ -81,17 +97,18 @@ func iconClipShapeAt(clip IconClip, units iconUnits, place iconPlacement) iconCl
 			})
 		}
 	}
+	shape.finish()
 	return shape
 }
 
 // clips reports whether the shape has an area to clip to.
-func (shape iconClipShape) clips() bool {
-	return shape.count >= 3
+func (shape *iconClipShape) clips() bool {
+	return shape.count >= 3 && shape.sign != 0
 }
 
 // signedArea is twice the polygon's signed area. Its sign says which side of a
 // directed edge is inside.
-func (shape iconClipShape) signedArea() float64 {
+func (shape *iconClipShape) signedArea() float64 {
 	total := 0.0
 	for index := 0; index < shape.count; index++ {
 		a, b := shape.points[index], shape.points[(index+1)%shape.count]
@@ -100,9 +117,64 @@ func (shape iconClipShape) signedArea() float64 {
 	return total
 }
 
+// Where a triangle sits against the convex shape.
+const (
+	iconTriangleCrossing = iota
+	iconTriangleInside
+	iconTriangleOutside
+)
+
+// classifyTriangle reports whether the triangle lies wholly inside the shape,
+// wholly beyond one of its edges, or across a boundary. The two settled answers
+// are the common ones for an icon under a clip: the clip either covers the
+// glyph or cuts a corner off it.
+func (shape *iconClipShape) classifyTriangle(points [3]Point) int {
+	inside := true
+	for index := 0; index < shape.count; index++ {
+		a := shape.points[index]
+		next := index + 1
+		if next == shape.count {
+			next = 0
+		}
+		b := shape.points[next]
+		within := 0
+		for _, point := range points {
+			if insideIconClip(a, b, point, shape.sign) {
+				within++
+			}
+		}
+		if within == 0 {
+			return iconTriangleOutside
+		}
+		if within < 3 {
+			inside = false
+		}
+	}
+	if inside {
+		return iconTriangleInside
+	}
+	return iconTriangleCrossing
+}
+
+// iconTriangleDropped reports whether the fan would drop a triangle that needs
+// no clipping: a repeated corner, a sliver, or a point that is not finite.
+func iconTriangleDropped(points [3]Point) bool {
+	for index := range points {
+		if samePoint(points[index], points[(index+1)%3]) {
+			return true
+		}
+	}
+	if !clipFiniteArea(points[0], points[1], points[2]) {
+		return true
+	}
+	cross := (points[1].X-points[0].X)*(points[2].Y-points[0].Y) -
+		(points[1].Y-points[0].Y)*(points[2].X-points[0].X)
+	return cross > -1e-5 && cross < 1e-5
+}
+
 // eachTriangle clips one triangle to the shape and emits the pieces. A triangle
 // wholly inside comes back unchanged; the pieces tile the part that overlaps.
-func (shape iconClipShape) eachTriangle(
+func (shape *iconClipShape) eachTriangle(
 	points [3]Point,
 	edges uint8,
 	emit func([3]Point, uint8, [3][3]float32),
@@ -110,57 +182,76 @@ func (shape iconClipShape) eachTriangle(
 	if !shape.clips() {
 		return
 	}
-	area := shape.signedArea()
-	if area == 0 {
+	switch shape.classifyTriangle(points) {
+	case iconTriangleOutside:
+		// No edge of the triangle crosses the shape, so nothing of it is left.
 		return
-	}
-	sign := float64(1)
-	if area < 0 {
-		sign = -1
+	case iconTriangleInside:
+		// Every pass would copy the triangle onto itself and the fan would hand
+		// it back corner for corner: emit it as it stands instead.
+		if iconTriangleDropped(points) {
+			return
+		}
+		emit(points, edges, [3][3]float32{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}})
+		return
 	}
 	// Two polygons alternate as the passes consume edges. Indexing them keeps
 	// the swap free: assigning one iconClipPolygon to another copies its whole
 	// fixed vertex array, once per edge and per triangle.
 	var polygons [2]iconClipPolygon
 	current := 0
-	unchanged := true
 	for index := range points {
 		var weights [3]float32
 		weights[index] = 1
 		polygons[current].add(points[index], edges>>index&1 != 0, weights)
 	}
-	for index := 0; index < shape.count && polygons[current].count > 0; index++ {
+	for index := 0; index < shape.count; index++ {
 		a := shape.points[index]
-		b := shape.points[(index+1)%shape.count]
+		next := index + 1
+		if next == shape.count {
+			next = 0
+		}
+		b := shape.points[next]
 		cur := &polygons[current]
-		next := &polygons[1-current]
-		next.count = 0
+		if cur.count == 0 {
+			return
+		}
+		// A pass over an edge that leaves every corner inside copies the polygon
+		// onto itself. Testing the corners is cheaper than copying them, and a
+		// cut triangle usually has only one or two edges that reach it.
+		cut := false
 		for vertex := 0; vertex < cur.count; vertex++ {
-			from := cur.vertices[vertex]
-			to := cur.vertices[(vertex+1)%cur.count]
-			fromInside := insideIconClip(a, b, from.point, sign)
-			toInside := insideIconClip(a, b, to.point, sign)
-			unchanged = unchanged && fromInside
+			if !insideIconClip(a, b, cur.vertices[vertex].point, shape.sign) {
+				cut = true
+				break
+			}
+		}
+		if !cut {
+			continue
+		}
+		out := &polygons[1-current]
+		out.count = 0
+		for vertex := 0; vertex < cur.count; vertex++ {
+			from := &cur.vertices[vertex]
+			to := &cur.vertices[(vertex+1)%cur.count]
+			fromInside := insideIconClip(a, b, from.point, shape.sign)
+			toInside := insideIconClip(a, b, to.point, shape.sign)
 			if fromInside {
-				next.add(from.point, from.boundary, from.weights)
+				out.add(from.point, from.boundary, from.weights)
 				if !toInside {
 					point, u := iconClipIntersection(a, b, from, to)
-					next.add(point, false, iconClipWeights(from.weights, to.weights, u))
+					out.add(point, false, iconClipWeights(from.weights, to.weights, u))
 				}
 			} else if toInside {
 				point, u := iconClipIntersection(a, b, from, to)
-				next.add(point, from.boundary, iconClipWeights(from.weights, to.weights, u))
+				out.add(point, from.boundary, iconClipWeights(from.weights, to.weights, u))
 			}
 		}
 		current = 1 - current
 	}
-	var sourceFlags uint8
-	if unchanged {
-		// The stroke quad flag describes the original corners. A cut cannot
-		// reconstruct the opposite edge from its new corners.
-		sourceFlags = edges &^ triangleAllEdges
-	}
-	emitIconClipTriangles(&polygons[current], sourceFlags, emit)
+	// A cut cannot reconstruct the opposite edge from its new corners, so the
+	// stroke quad flag describes the original corners and is cleared here.
+	emitIconClipTriangles(&polygons[current], 0, emit)
 }
 
 // iconClipWeights interpolates barycentric weights along from→to.
@@ -180,7 +271,7 @@ func insideIconClip(a, b, point Point, sign float64) bool {
 }
 
 // iconClipIntersection is where the line from→to crosses the clip edge a→b.
-func iconClipIntersection(a, b Point, from, to iconClipVertex) (Point, float64) {
+func iconClipIntersection(a, b Point, from, to *iconClipVertex) (Point, float64) {
 	ax, ay := float64(a.X), float64(a.Y)
 	bx, by := float64(b.X), float64(b.Y)
 	fx, fy := float64(from.point.X), float64(from.point.Y)

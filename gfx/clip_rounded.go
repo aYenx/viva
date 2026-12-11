@@ -59,6 +59,7 @@ func roundedShape(bounds Rect, radius float32) iconClipShape {
 			shape.points[shape.count] = point
 			shape.count++
 		}
+		shape.finish()
 		return shape
 	}
 	steps := min(max(int(math.Ceil(float64(radius)/2)), 3), 9)
@@ -80,7 +81,19 @@ func roundedShape(bounds Rect, radius float32) iconClipShape {
 			shape.count++
 		}
 	}
+	shape.finish()
 	return shape
+}
+
+// clipShape is the polygon of clip. A run of fills and triangles under one clip
+// shares it, so it is built once and kept until another clip asks.
+func (canvas *Canvas) clipShape(clip Clip) *iconClipShape {
+	if !canvas.roundedShapeReady || canvas.roundedShapeClip != clip {
+		canvas.roundedShape = roundedShape(clip.Bounds, clip.Radius)
+		canvas.roundedShapeClip = clip
+		canvas.roundedShapeReady = true
+	}
+	return &canvas.roundedShape
 }
 
 // appendRectangleRounded records a rectangle that reaches into a corner of clip as the part of
@@ -90,7 +103,7 @@ func (canvas *Canvas) appendRectangleRounded(clip Clip, bounds Rect, color Color
 	if color.Alpha <= 0 || !clip.reachesRoundedCorner(bounds) {
 		return false
 	}
-	shape := roundedShape(clip.Bounds, clip.Radius)
+	shape := canvas.clipShape(clip)
 	outline := roundedShape(bounds, radius)
 	center := Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + bounds.Height/2}
 	layer, order := canvas.currentLayer(), canvas.nextOrder()
@@ -120,7 +133,7 @@ func (canvas *Canvas) appendTriangleRounded(clip Clip, points [3]Point, color Co
 	if !clip.reachesRoundedCorner(box) {
 		return false
 	}
-	shape := roundedShape(clip.Bounds, clip.Radius)
+	shape := canvas.clipShape(clip)
 	layer, order := canvas.currentLayer(), canvas.nextOrder()
 	scissor, hasClip := canvas.clipSnapshot()
 	shape.eachTriangle(points, edgeMask, func(piece [3]Point, edges uint8, _ [3][3]float32) {
