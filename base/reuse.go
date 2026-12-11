@@ -37,6 +37,7 @@ type keptDeclaration struct {
 	ok             bool // the paints after it may reuse it
 	volatile       bool // the declaration read the hover or the time
 	glides         bool // a List of it glides its rows
+	settles        bool // a ScrollArea of it springs back from a pull
 	bounds         Rect
 	theme          uint32
 	scale          float32
@@ -59,7 +60,7 @@ type keptDeclaration struct {
 // keep records the declaration Draw just made, for the paints after it.
 func (p *Page) keep(Surface *gfx.Canvas, bounds Rect) {
 	k := &p.kept
-	k.ok = !declareEveryPaint && !k.volatile && !k.glides && p.View.Frame != nil && p.View.Frame.done
+	k.ok = !declareEveryPaint && !k.volatile && !k.glides && !k.settles && p.View.Frame != nil && p.View.Frame.done
 	k.bounds, k.theme, k.inputs = bounds, p.themeEpoch, p.inputs
 	k.scale, k.fonts = Surface.PixelScale(), Surface.FontGeneration()
 	_, k.pressed, k.focused, k.focusVisible = Surface.Interaction()
